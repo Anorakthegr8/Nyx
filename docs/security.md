@@ -11,20 +11,22 @@ version is [SECURITY.md](../SECURITY.md). For plain-language user answers, see t
 
 Nyx writes the keys below to `localStorage` (among others documented in their owning modules). No other module may add a key without updating this table and `lib/data/local-data.ts`.
 
-| Key                            | Module                       | Clearable via data panel     | Contents                                                                                                                              |
-| ------------------------------ | ---------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `nyx.keystore.v1`              | `lib/wallet/storage.ts`      | **No** — wallet removal only | AES-256-GCM encrypted wallet blob (version, KDF params, salt, IV, ciphertext, public key). Never contains the plaintext secret key.   |
-| `nyx.contracts.recent.v1`      | `lib/soroban/recent.ts`      | Yes                          | JSON array of up to 8 recent contract simulation entries: `contractId`, `functionName`, `lastUsedAt`. Never contains argument values. |
-| `nyx.backup-verification.v1`   | `lib/backup-verification.ts` | Yes                          | Non-secret verified/unverified flag keyed to the public key, with timestamp. Never contains the secret key or any part of it.         |
-| `nyx:anchors:sep24:pending:v1` | `lib/anchors/sep24.ts`       | Yes                          | JSON object of in-progress SEP-24 anchor deposit/withdraw session IDs. Never contains SEP-10 tokens or funds.                         |
 | Key                            | Module                          | Clearable via data panel     | Contents                                                                                                                              |
 | ------------------------------ | ------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `nyx.keystore.v1`              | `lib/wallet/storage.ts`         | **No** — wallet removal only | AES-256-GCM encrypted wallet blob (version, KDF params, salt, IV, ciphertext, public key). Never contains the plaintext secret key.   |
 | `nyx.contracts.recent.v1`      | `lib/soroban/recent.ts`         | Yes                          | JSON array of up to 8 recent contract simulation entries: `contractId`, `functionName`, `lastUsedAt`. Never contains argument values. |
+| `nyx.backup-verification.v1`   | `lib/backup-verification.ts`    | Yes                          | Non-secret verified/unverified flag keyed to the public key, with timestamp. Never contains the secret key or any part of it.         |
+| `nyx.balance-snapshots.v1`     | `lib/history/snapshots.ts`      | Yes                          | Bounded public balance strings, timestamps, account public key, and network; local-only and never contains key material.              |
+| `nyx:anchors:sep24:pending:v1` | `lib/anchors/sep24.ts`          | Yes                          | JSON object of in-progress SEP-24 anchor deposit/withdraw session IDs. Never contains SEP-10 tokens or funds.                         |
+| Key                            | Module                          | Clearable via data panel     | Contents                                                                                                                              |
+| ------------------------------ | ------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `nyx.keystore.v1`              | `lib/wallet/storage.ts`         | **No** — wallet removal only | AES-256-GCM encrypted wallet blob (version, KDF params, salt, IV, ciphertext, public key). Never contains the plaintext secret key.   |
+| `nyx.contracts.recent.v1`      | `lib/soroban/recent.ts`         | Yes                          | JSON array of up to 8 recent contract simulation entries: `contractId`, `functionName`, `lastUsedAt`. Never contains argument values. |
+| `nyx.balance-snapshots.v1`     | `lib/history/snapshots.ts`      | Yes                          | Bounded public balance strings, timestamps, account public key, and network; local-only and never contains key material.              |
 | `nyx:anchors:sep24:pending:v1` | `lib/anchors/sep24.ts`          | Yes                          | JSON object of in-progress SEP-24 anchor deposit/withdraw session IDs. Never contains SEP-10 tokens or funds.                         |
 | `nyx.notifications.prefs.v1`   | `lib/notifications/incoming.ts` | Yes                          | Opt-in boolean flags (`enabled`, `detailed`) for local incoming-payment notifications. Default off.                                   |
 | `nyx.notifications.seen.v1`    | `lib/notifications/incoming.ts` | Yes                          | Per-account last-seen Horizon paging token and bounded list of operation IDs for deduplication. Never contains amounts or balances.   |
-| `nyx.locale.v1`                | `lib/i18n/messages.ts`  | Yes                          | Selected UI language code (`en`, `ar`). Non-secret display preference; does not affect lock, session, or keystore state.              |
+| `nyx.locale.v1`                | `lib/i18n/messages.ts`          | Yes                          | Selected UI language code (`en`, `ar`). Non-secret display preference; does not affect lock, session, or keystore state.              |
 
 **Rules**:
 
@@ -639,6 +641,7 @@ secret key and wallet password are not sent to Horizon.
   (`nyx.backup-verification.v1`). Later-verify derives the public key
   from the re-entered secret transiently — maintainer confirmation of
   this handling is requested before merge, per the issue.
+
 ## Local incoming-payment notifications (issue #73)
 
 Opt-in incoming-payment alerts (`lib/notifications/incoming.ts`,

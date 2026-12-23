@@ -43,6 +43,12 @@ import {
   loadWalletLockedAt,
   recordWalletLockedAt,
 } from "../lib/wallet/storage";
+import {
+  clearBalanceSnapshots,
+  recordBalanceSnapshot,
+  retainBalanceSnapshotsForAccount,
+  type BalanceChange,
+} from "../lib/history/snapshots";
 import { clearSendDraft, SEND_DRAFT_LOCK_GRACE_MS } from "../lib/stellar/draft";
 import { clearTrackedTransactions } from "../lib/stellar/tx-tracker";
 import { friendlyErrorMessage } from "../lib/errors";
@@ -101,6 +107,8 @@ interface WalletContextValue {
   walletStatus: WalletStatus;
   account: AccountRecord | null;
   balances: Balance[];
+  balanceChanges: BalanceChange[];
+  dismissBalanceChanges: () => void;
   reserve: ReserveInfo | null;
   /** Optional device-local nickname, always alongside the public address. */
   accountLabel: string | null;
@@ -141,6 +149,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const [accountLabel, setAccountLabelState] = useState<string | null>(null);
   const [account, setAccount] = useState<AccountRecord | null>(null);
   const [balances, setBalances] = useState<Balance[]>([]);
+  const [balanceChanges, setBalanceChanges] = useState<BalanceChange[]>([]);
   const [reserve, setReserve] = useState<ReserveInfo | null>(null);
   const [notFunded, setNotFunded] = useState(false);
   const [status, setStatus] = useState<AccountStatus>("loading");
@@ -197,16 +206,34 @@ export function WalletProvider({ children }: { children: ReactNode }) {
           loadAccount(address),
           fetchNetworkReserveParams(),
         ]);
-        if (!isUnlocked()) return; // locked mid-flight: discard, render nothing
+        if (!isUnlocked() || keyRef.current !== address) return;
         const reserveInfo = getReserveInfo(loaded, reserveParams);
+        const nextBalances = getBalances(loaded, reserveInfo.breakdown);
+        const changes = recordBalanceSnapshot({
+          network: stellarConfig.name,
+          publicKey: address,
+          balances: nextBalances.map(({ assetCode, assetIssuer, total }) => ({
+            assetCode,
+            assetIssuer,
+            balance: total,
+          })),
+        });
+        if (changes.length > 0) setBalanceChanges(changes);
         setAccount(loaded);
-        setBalances(getBalances(loaded, reserveInfo.breakdown));
+        setBalances(nextBalances);
         setReserve(reserveInfo);
         setNotFunded(false);
         setFetchedAt(Date.now());
         setStatus("ready");
       } catch (e) {
         if (e instanceof AccountNotFundedError) {
+          if (!isUnlocked() || keyRef.current !== address) return;
+          const changes = recordBalanceSnapshot({
+            network: stellarConfig.name,
+            publicKey: address,
+            balances: [],
+          });
+          if (changes.length > 0) setBalanceChanges(changes);
           setAccount(null);
           setBalances([]);
           setReserve(null);
@@ -229,6 +256,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const clearAccountState = useCallback(() => {
     setAccount(null);
     setBalances([]);
+    setBalanceChanges([]);
     setReserve(null);
     setNotFunded(false);
     setError(null);
@@ -302,12 +330,17 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       }
       const key = sessionPublicKey();
       if (key) {
+        if (keyRef.current !== key) {
+          retainBalanceSnapshotsForAccount(key);
+          setBalanceChanges([]);
+        }
         setPublicKey(key);
         setAccountLabelState(loadAccountLabel(key));
         keyRef.current = key;
         void refresh(key);
       }
     } else {
+      if (next === "none") clearBalanceSnapshots();
       if (prev === "unlocked" && next === "locked") {
         recordWalletLockedAt();
       }
@@ -394,6 +427,11 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setDraftLockExpired(false);
   }, []);
 
+  const dismissBalanceChanges = useCallback(() => {
+    clearBalanceSnapshots();
+    setBalanceChanges([]);
+  }, []);
+
   const lock = useCallback(() => {
     // Only label the lock "manual" when it will actually transition;
     // otherwise a stale label could misattribute a later auto-lock.
@@ -415,6 +453,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     // Also cleared by the transition to "none" in syncFromSession;
     // repeated here so logout clears even if no transition fired.
     clearSecurityLog();
+    clearBalanceSnapshots();
     // Do not leave the watcher cursor (keyed per account) in a shared browser
     // profile after logout.
     if (address) {
@@ -456,6 +495,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       walletStatus,
       account,
       balances,
+      balanceChanges,
+      dismissBalanceChanges,
       reserve,
       notFunded,
       status,
@@ -481,6 +522,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       walletStatus,
       account,
       balances,
+      balanceChanges,
+      dismissBalanceChanges,
       reserve,
       notFunded,
       status,
