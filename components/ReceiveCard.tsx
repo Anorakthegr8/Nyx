@@ -230,6 +230,8 @@ export function ReceiveCard() {
         className="mx-auto w-fit rounded-xl border border-blush-200 bg-white p-4"
       >
         <QRCodeSVG
+          role="img"
+          aria-label="Wallet address QR code"
           value={publicKey}
           size={180}
           bgColor={SURFACE_WHITE}
