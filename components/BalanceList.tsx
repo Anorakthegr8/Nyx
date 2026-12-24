@@ -520,12 +520,13 @@ export function BalanceList({
     walletStatus,
     watcherNotice,
     fetchedAt,
+    watchOnly,
   } = useWallet();
   const { t } = useLocale();
   const { prefs, togglePin, setHideZero } = useAssetPreferences(publicKey);
   const { snapshot, checkNow } = useConnectivity();
   const staleLabel = fetchedAt
-    ? `Balances shown were last updated at ${new Date(fetchedAt).toLocaleTimeString()}.`
+    ? `Balances shown were last updated at ${new Date(fetchedAt).toLocaleTimeString()} and are not live.`
     : "Balances may be out of date.";
   const connectivityBlocked =
     snapshot.state === "offline" ||
@@ -869,6 +870,11 @@ export function BalanceList({
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
           <CardTitle>Balance</CardTitle>
+          {watchOnly && (
+            <span className="rounded-full bg-blush-100 px-2.5 py-0.5 text-xs font-medium text-blush-700 dark:bg-blush-800 dark:text-blush-300" role="status">
+              Watch-only
+            </span>
+          )}
           {watcherNotice && (
             <p className="mb-2 text-xs text-dim dark:text-dim-dark" role="status">
               {watcherNotice}

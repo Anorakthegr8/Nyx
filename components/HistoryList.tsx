@@ -286,6 +286,7 @@ export function HistoryList({
     reserve,
     refresh,
     liveEvents,
+    watchOnly,
   } = useWallet();
   // Defensive: older test doubles may omit liveEvents.
   const liveEventCount = liveEvents?.length ?? 0;
@@ -300,6 +301,8 @@ export function HistoryList({
   const [entriesAccount, setEntriesAccount] = useState<string | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  // When activity was last loaded from Horizon; labels stale lists (#77).
+  const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -481,6 +484,7 @@ export function HistoryList({
       setEntriesAccount(publicKey);
       setNextCursor(page.nextCursor);
       setHasLoadedOnce(true);
+      setLoadedAt(Date.now());
     } catch (e) {
       if (id !== initialRequestId.current || activeAccountRef.current !== publicKey) {
         return;
@@ -548,6 +552,7 @@ export function HistoryList({
       if (id !== refreshRequestId.current || activeAccountRef.current !== publicKey) {
         return;
       }
+      setLoadedAt(Date.now());
       let added = 0;
       setEntries((prev) => {
         const reconciled = reconcileHistoryRefresh(prev, page.entries);
@@ -593,6 +598,7 @@ export function HistoryList({
       setEntriesAccount(null);
       setNextCursor(null);
       setHasLoadedOnce(false);
+      setLoadedAt(null);
       setInitialError(null);
       setLoadMoreError(null);
       setFailedCursor(null);
@@ -849,6 +855,14 @@ export function HistoryList({
     <Card>
       <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
         <CardTitle>Activity</CardTitle>
+        {watchOnly && (
+          <span
+            className="rounded-full bg-blush-100 px-2.5 py-0.5 text-xs font-medium text-blush-700 dark:bg-blush-800 dark:text-blush-300"
+            role="status"
+          >
+            Watch-only
+          </span>
+        )}
         {!notFunded && (
           <Button
             variant="ghost"
@@ -870,7 +884,11 @@ export function HistoryList({
           <p>
             {initialError
               ? `Could not load activity. ${initialError}`
-              : "You are offline or Stellar is unreachable. Activity may be out of date."}
+              : `You are offline or Stellar is unreachable. ${
+                  loadedAt
+                    ? `Activity shown was last loaded at ${new Date(loadedAt).toLocaleTimeString()} and is not live.`
+                    : "Activity may be out of date."
+                }`}
           </p>
           <div className="mt-2">
             <Button

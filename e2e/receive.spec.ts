@@ -30,8 +30,8 @@ test("receive shows the wallet address, QR, and copy works", async ({
   // Full address, exactly the one created and shown in the header short form.
   await expect(page.getByText(publicKey, { exact: true })).toBeVisible();
 
-  // QR code SVG renders (the only inline SVG on this screen).
-  const qr = page.locator("main svg");
+  // Address QR renders (payment-request panel has its own QR too).
+  const qr = page.getByRole("img", { name: "Wallet address QR code" });
   await expect(qr).toHaveCount(1);
   await expect(qr).toBeVisible();
 

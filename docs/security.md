@@ -7,10 +7,20 @@ version is [SECURITY.md](../SECURITY.md). For plain-language user answers, see t
 > Status: Nyx holds user keys (encrypted) and has **not** had a professional
 > security review. It is testnet-only until one has happened.
 
+Related design records: [browser self-custody threat model](threat-model.md) ·
+[compromise and password-rotation runbook](compromise-runbook.md) ·
+[CSP and security headers ADR 0007](adr/0007-content-security-policy.md).
+
 ## localStorage keys
 
 Nyx writes the keys below to `localStorage` (among others documented in their owning modules). No other module may add a key without updating this table and `lib/data/local-data.ts`.
 
+| Key                            | Module                          | Clearable via data panel     | Contents                                                                                                                              |
+| ------------------------------ | ------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `nyx.keystore.v1`              | `lib/wallet/storage.ts`         | **No** — wallet removal only | AES-256-GCM encrypted wallet blob (version, KDF params, salt, IV, ciphertext, public key). Never contains the plaintext secret key.   |
+| `nyx.contracts.recent.v1`      | `lib/soroban/recent.ts`         | Yes                          | JSON array of up to 8 recent contract simulation entries: `contractId`, `functionName`, `lastUsedAt`. Never contains argument values. |
+| `nyx.backup-verification.v1`   | `lib/backup-verification.ts`    | Yes                          | Non-secret verified/unverified flag keyed to the public key, with timestamp. Never contains the secret key or any part of it.         |
+| `nyx:anchors:sep24:pending:v1` | `lib/anchors/sep24.ts`          | Yes                          | JSON object of in-progress SEP-24 anchor deposit/withdraw session IDs. Never contains SEP-10 tokens or funds.                         |
 | Key                            | Module                          | Clearable via data panel     | Contents                                                                                                                              |
 | ------------------------------ | ------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `nyx.keystore.v1`              | `lib/wallet/storage.ts`         | **No** — wallet removal only | AES-256-GCM encrypted wallet blob (version, KDF params, salt, IV, ciphertext, public key). Never contains the plaintext secret key.   |
@@ -97,6 +107,10 @@ new external destinations must be routed through ExternalLink.
 
 ## Trust model
 
+The full asset inventory, trust boundaries, STRIDE analysis, abuse-case
+register, residual-risk register, and the out-of-scope adversary list live in
+[docs/threat-model.md](threat-model.md). The table below is the short form.
+
 | Component                  | Trust assumption                                                                                                                                            |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The user's device          | Trusted for OS/browser integrity. A compromised device (keylogger, malicious extension, XSS) can capture the password or an unlocked session                |
@@ -154,7 +168,9 @@ external review.
 `script-src` still allows `'unsafe-inline'`: removing it needs a per-request
 nonce, and a nonce is only safe once routes are dynamically rendered — a
 build-time nonce baked into prerendered HTML will not match the per-request
-header and blocks the whole bundle. That upgrade is tracked, not skipped.
+header and blocks the whole bundle. That upgrade is tracked, not skipped. The directive inventory, target policy,
+alternatives, and report-only rollout plan are in
+[ADR 0007](adr/0007-content-security-policy.md) (issue #18).
 HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy` and
 COOP ship alongside the CSP; `docs/release.md` requires checking them on the
 deployed document, because a header that is configured but not served is
@@ -363,6 +379,12 @@ Manual checks live in
 
 ## If the user's device is compromised
 
+The full scenario-by-scenario decision tree — password entered on a clone,
+device stolen locked or unlocked, malware suspected, backup found, or an
+unexpected outgoing payment, with migration and trustline steps — is in
+[docs/compromise-runbook.md](compromise-runbook.md) (issue #26). The short
+list below is the quick reminder.
+
 Advise users (and remember when testing):
 
 1. **From another clean device**, create a fresh wallet and send all assets
@@ -442,6 +464,101 @@ can clear site data at any time.
 - In unsupported browsers or restricted/private contexts where the Storage
   API is unavailable or throws, the Status page reports honest `Unsupported`
   or `Unknown` states without blocking wallet use.
+
+## Offline app shell (issue #77)
+
+Nyx ships a hand-rolled service worker (`public/sw.js`, no new dependency)
+so a reload with no network renders the Nyx shell and an honest offline state
+instead of a browser error. It is deliberately narrow.
+
+### Allowlist, not denylist
+
+The worker caches a request **only** when `classifyRequest()` in
+`public/sw.js` names it. Everything else falls through to the network
+untouched (the worker does not call `respondWith`) and is never written to
+Cache Storage. A denylist would fail open the day a new Horizon host, RPC
+endpoint, or anchor URL appears; an allowlist fails closed.
+
+Cacheable, and nothing else:
+
+| Kind   | Match                                                                                                              | Strategy                                      |
+| ------ | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| static | same-origin `GET`, no query/hash, path under `/_next/static/` or `/icons/`                                         | cache-first (content-hashed, immutable)       |
+| static | `/manifest.webmanifest`, `/icon.svg`, `/offline.html`                                                              | cache-first; `offline.html` precached         |
+| shell  | same-origin `GET` **navigation**, no query/hash, path in the fixed list of app routes (`/`, `/unlock`, `/send`, …) | network-first; cache is offline fallback only |
+
+A response is stored only when it is a same-origin (`type: "basic"`) `200`,
+not redirected, and not marked `Cache-Control: no-store` or `private`.
+
+Never cached, by construction:
+
+- Horizon, Soroban RPC, Friendbot, anchors, federation, `stellar.toml`: all
+  cross-origin, so never allowlisted.
+- Balances, history, offers, and every other account read: fetched
+  cross-origin at runtime after unlock; the prerendered route HTML contains
+  none of it.
+- `POST`/non-`GET` requests, including transaction submission.
+- Anything with a query string (RSC payloads such as `?_rsc=`).
+- Unlock/create results, keystore, session, or secret material: these never
+  leave the page as requests at all, and the worker has no code that reads
+  `localStorage`, `sessionStorage`, IndexedDB, or cookies (asserted by
+  `tests/offline-cache-policy.test.ts`).
+
+### Offline behaviour
+
+- `NetworkBanner` shows an offline alert from the browser's own
+  `navigator.onLine` flag on every route, locked or not. Reading it makes no
+  request.
+- Send and trustline changes are blocked while offline (Horizon probe **or**
+  browser flag). Nothing is queued: the worker has no `sync`,
+  `periodicsync`, or `push` handler, and reconnecting never submits
+  anything automatically.
+- Balances and activity already in memory are labelled with when they were
+  last loaded and that they are not live; nothing is persisted for offline
+  use, so a cold offline load shows no account data at all.
+- Auto-lock and lock-on-reload are unchanged. The worker cannot see the
+  session; an offline reload lands on `/unlock` exactly like an online one,
+  and unlocking offline only decrypts the local keystore as it always has. Going
+  offline never extends a session.
+
+### Updates and stale builds
+
+The page registers `/sw.js?v=<build commit>`. The version is part of the
+cache name (`nyx-shell-<commit>`), and `activate` deletes every older
+`nyx-shell-` cache, so two builds never mix. Shell HTML is network-first,
+so an online user always gets the current build. A new worker waits; the
+page shows "A new version of Nyx is ready", and only when the user chooses
+**Reload to update** does it post `NYX_SW_SKIP_WAITING`, activate, and
+reload (which locks the wallet). Registration happens in production builds
+only, so the dev server's HMR assets are never cached.
+
+Netlify deploy previews live on their own origin, so their worker and caches
+never touch production's.
+
+### Maintainer-only (proposed, not applied)
+
+- `worker-src 'self'` is already in the CSP, so no header change was needed.
+- Recommended: serve `/sw.js` with `Cache-Control: no-cache` from
+  `netlify.toml`, so update checks never sit behind a CDN cache. Browsers
+  already bypass the HTTP cache for the worker script by default
+  (`updateViaCache: "imports"`), so this is defence in depth.
+- Kill switch: if the worker ever misbehaves, deploy a `sw.js` whose
+  `activate` deletes all `nyx-shell-` caches and calls
+  `self.registration.unregister()`.
+
+### Manual verification
+
+1. `npm run build && npm start`, open `/`, then DevTools → Application →
+   Cache Storage: only `nyx-shell-<commit>` with `/_next/static/…`,
+   `/icons/…`, the manifest, `offline.html`, and visited route HTML. No
+   `horizon` URLs, no query strings.
+2. Network → Offline, reload: the shell renders with the offline alert;
+   `/send` refuses to review or submit; reconnect and reload with no cache
+   clearing.
+3. Rebuild with a different `NEXT_PUBLIC_COMMIT_SHA`: the update notice
+   appears; after "Reload to update" only the new cache remains.
+4. Leave the wallet unlocked offline past the auto-lock timeout: it still
+   locks.
 
 ## Open considerations (good contributions)
 
@@ -587,6 +704,26 @@ background signing exists in the design. Before any live transport ships,
 maintainers must wire the signer seam, review the CSP/`frame-ancestors`
 posture so Nyx cannot be iframed by a dApp, and keep it testnet-only —
 all flagged in the ADR, none changed by the prototype.
+
+### Import UI, payment-request links, preflight, trustline risk (#31, #37, #38, #46)
+
+- **Import (#31):** the UI layer never persists, logs, or transmits a
+  secret and cannot complete an import without the maintainer-owned
+  wallet layer (gated mock fails closed). The sweep-to-fresh-account
+  alternative is shown first because an imported key may already be
+  exposed elsewhere; only import on a trusted device.
+- **Payment-request links (#37):** attacker-crafted `web+stellar:pay`
+  links are parsed strictly (allow-listed parameters, duplicates and
+  unknown fields rejected, testnet passphrase only) and land on a consent
+  review that marks every prefilled field as externally supplied. A link
+  never auto-submits, auto-opens signing, or populates the send form
+  without explicit confirmation; `origin_domain` is an unverified claim.
+- **Preflight and risk signals (#38, #46):** read-only Horizon checks
+  only. Unknown or unverifiable state is shown as unknown /
+  could-not-verify, never as safe; severity copy explains consequences
+  (for example, an issuer with clawback and revocable authorisation can
+  freeze or claw back the asset) without implying endorsement of any
+  asset or issuer.
 
 ## Security status
 

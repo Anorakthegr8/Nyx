@@ -8,6 +8,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Security design documents** (issues #16, #18, #26):
+  `docs/threat-model.md` records the browser self-custody asset/boundary
+  inventory, STRIDE analysis, abuse-case register, residual-risk register, and
+  out-of-scope adversaries, linked from `docs/security.md` and
+  `docs/architecture.md`. `docs/compromise-runbook.md` gives calm,
+  action-first decision trees for password/key compromise, stolen devices,
+  malware, found backups, and unexpected payments, plus requirements for a
+  future password-rotation feature. ADR 0007 records the CSP/security-header
+  inventory, target policy, alternatives, and report-only rollout gate in
+  `docs/release.md`. Docs only; no app, CSP, or deploy config changed.
+- **Keystore adversarial test matrix** (issue #17):
+  `tests/keystore.test.ts` now covers bit flips, truncation, wrong-type/empty
+  fields, version skew, cross-wallet swaps, weakened iteration counts, and
+  Unicode passwords, and asserts one indistinct generic failure with no
+  secret material in errors. Current fail-open gaps are pinned as tests and
+  reported in `docs/testing-checklist.md` §38 for maintainer follow-up.
+- **Import UI contract, SEP-7-style payment requests, destination
+  preflight, and trustline risk signals** (#31, #37, #38, #46): gated
+  import flow with sweep-first safety copy and a documented
+  maintainer-layer interface/mock (no secret storage in the UI layer);
+  strict `web+stellar:pay` parser/generator with consent review before
+  prefill; read-only destination preflight (trustline, authorisation,
+  headroom, issuer flags) with stale-result invalidation; and
+  plain-language trustline risk checklist from issuer flags. All
+  read-only or UI-only — no keystore/session, signing, or transaction
+  builder changes.
 - **SEP-1 anchor discovery** (`lib/anchors/toml.ts`): allowlist-only HTTPS
   fetch of `/.well-known/stellar.toml` with size, timeout, and redirect
   bounds, and a bounded hand-rolled parser that validates the SEP-1 subset

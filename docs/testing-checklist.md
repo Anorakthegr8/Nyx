@@ -1630,3 +1630,92 @@ permission behaviour the mocks cannot.
       long-press selection copies the full address without truncation.
 - [ ] **Screen reader:** with TalkBack/VoiceOver, copy success and failure
       are announced, and the fingerprint is reachable and readable.
+
+## 38. Keystore adversarial envelope matrix (issue #17)
+
+Automated coverage lives in `tests/keystore.test.ts`, describe block
+`adversarial envelope matrix (issue #17)`. Vectors are fixed synthetic seeds
+(`Keypair.fromRawEd25519Seed` with constant buffers) and never contain a
+real or mainnet secret. Iterations are lowered to 1,000 for speed; production
+uses 600,000. Run only this block with:
+
+```bash
+npx vitest run tests/keystore.test.ts -t "adversarial envelope matrix"
+```
+
+Envelope fields characterised from `lib/wallet/keystore.ts` (read-only) and
+how each mutation is expected to fail:
+
+| Envelope field                          | Tamper cases covered                                                                                                                                        | Expected failure                                                                                                                                                                                |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ciphertext` (includes 16-byte GCM tag) | Bit flip in every byte; truncation at 0, 1, half, tag-only, tag-minus-1, minus 1/8/15 bytes; empty; null; numeric; invalid base64; 256 KB oversized payload | `WalletPasswordError` (generic); storage shape rejects empty/null                                                                                                                               |
+| `salt`                                  | Bit flip in every byte; truncation to 0/1/8 bytes; empty; null; numeric; invalid base64; swapped from another wallet                                        | `WalletPasswordError` (derived key mismatches GCM tag)                                                                                                                                          |
+| `iv`                                    | Bit flip in every byte; truncation to 0/1/8/11 bytes; empty; null; object; invalid base64; swapped from another wallet                                      | `WalletPasswordError` (GCM operation fails or auth tag mismatches)                                                                                                                              |
+| `version`                               | 0, 2, 99, -1, string `"1"`, null, missing                                                                                                                   | `WalletPasswordError` from `decryptSecretKey`; storage reports `damaged` (`newer-version`/`unsupported-version`/`invalid-shape`)                                                                |
+| `kdf` / `cipher`                        | Wrong tag (`scrypt`, `AES-CBC`)                                                                                                                             | Storage reports `damaged`; `decryptSecretKey` does not read these informational fields                                                                                                          |
+| `iterations`                            | 0, -1, 1, 500, 999, 1001, 1.5, NaN, Infinity, string `"1000"`                                                                                               | Numeric changes fail `WalletPasswordError`; storage rejects 0/negative/fractional/string as `damaged`. **Known gap:** string coercion in direct `decryptSecretKey` and no minimum floor (below) |
+| `publicKey`                             | Malformed `G…`, secret key placed in field, swapped with another valid wallet's key                                                                         | Storage rejects malformed/secret as `damaged`; **known gap:** a valid swapped public key is not bound to the ciphertext                                                                         |
+
+Additional checks:
+
+- **No oracle:** wrong password, ciphertext/salt/IV flip, truncation, unknown
+  version, and empty ciphertext all reject with the same
+  `WalletPasswordError` name and exact generic message; the message never
+  contains the secret keys, password, salt, IV, or ciphertext.
+- **Cross-account swap:** swapping ciphertext/salt/IV from another wallet
+  fails with that wallet's password; using all of peer's crypto fields and
+  the original label decrypts peer's secret (pinned known gap).
+- **Unicode/emoji password:** round-trips; a one-emoji near miss fails
+  generically.
+- **Deterministic:** fixed seeds and fixed mutations; no timing assertions.
+
+Known gaps reported for maintainer follow-up (tests pin current behaviour,
+not fixed in this PR):
+
+1. `decryptSecretKey` coerces a string `iterations` value through WebCrypto
+   (`"1000"` unlocks a blob created with `1000`), while `storage.ts` rejects
+   it as `invalid-shape`. Fix belongs in keystore internals.
+2. No minimum iteration floor on decrypt: an envelope created with 1
+   iteration decrypts. Production `encryptSecretKey` uses 600,000.
+3. `publicKey` is outside the AES-GCM authenticated data. A valid public key
+   can be swapped between envelopes, and replacing crypto fields can make the
+   decrypted key differ from the stored `publicKey`; `unlockWithPassword`
+   returns the stored `publicKey` while the session holds the decrypted key.
+4. `storage.ts` accepts an unbounded positive integer `iterations`
+   (`Number.MAX_SAFE_INTEGER` is `valid`), which could hang unlock (DoS).
+
+Manual mutation check: weaken any `rejects.toBeInstanceOf(WalletPasswordError)`
+assertion in the matrix and confirm the case fails. The full suite plus this
+matrix stays fast (low-iteration KDF, no network).
+## 39. Import, payment requests, preflight, trustline risk (#31, #37, #38, #46)
+
+- [ ] **Import (#31):** from create and unlock, the sweep-to-fresh-account
+      alternative appears before the secret field; the field is masked,
+      paste warnings show, and public-key / bad-format / bad-checksum
+      inputs give distinct errors without echoing the secret. Navigating
+      away or auto-locking clears the field. With the gated mock the UI
+      cannot complete an import. Mobile paste (390×844) and screen-reader
+      labels verified. Manual testnet: maintainer-wired import of a
+      funded, an unfunded, and a merged account shows the matching state.
+- [ ] **Payment requests (#37):** on receive, generate native and
+      custom-asset requests; copy-link and QR decode to byte-identical
+      URIs. Open each in a fresh tab/profile: every prefilled field is
+      marked externally supplied, full issuer is expandable, the form is
+      populated only after confirmation, fields stay editable, and
+      nothing auto-submits. Hostile links (duplicate/unknown params,
+      bad checksum, exponent/zero amount, oversized memo, non-testnet
+      passphrase) fail closed with an empty form. Complete one testnet
+      payment from a confirmed request.
+- [ ] **Preflight (#38):** testnet matrix — funded/unfunded destination,
+      custom asset with/without trustline, frozen trustline,
+      auth-required issuer, amount equal to and above trustline headroom,
+      own account, issuer as destination. Editing destination/asset/
+      amount/memo invalidates the verdict until re-checked; blocking
+      verdicts prevent review. Horizon outage (offline) shows
+      could-not-verify, never a pass.
+- [ ] **Trustline risk (#46):** flagged testnet issuers (auth-required,
+      revocable, clawback, immutable, merged issuer) show the documented
+      severity and consequences in the trustline manager for both a
+      proposed and an existing trustline; a frozen trustline is visibly
+      distinguished; native XLM shows no issuer panel; offline refresh
+      shows could-not-verify with freshness labelling.

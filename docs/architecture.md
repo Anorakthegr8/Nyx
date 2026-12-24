@@ -9,6 +9,13 @@ Significant decisions are recorded as ADRs. The full list, with status, is
 in [docs/adr/README.md](adr/README.md); new ones start from the
 [template](adr/template.md).
 
+The browser self-custody threat model — assets, trust boundaries, STRIDE by
+boundary, abuse-case register, and residual risks — is
+[docs/threat-model.md](threat-model.md) (issue #16). Compromise response is
+[docs/compromise-runbook.md](compromise-runbook.md) (issue #26), and the CSP
+and security-header design is [ADR 0007](adr/0007-content-security-policy.md)
+(issue #18).
+
 ## Layers
 
 ```
@@ -56,15 +63,15 @@ contribution zone** or **Maintainer-only** (consistent with
 [ADR 0001](adr/0001-self-custody-keys.md), [docs/security.md](security.md),
 and [docs/wave.md](wave.md)):
 
-| Area                                  | Key paths                                                                                                                                                                  | Responsibility                                                                       | Contribution policy                                                                           |
-| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| **App routes**                        | `app/page.tsx`, `/create`, `/unlock`, `/send`, `/receive`, `/trustlines`, `/streams`, `/market`, `/swap`, `/contracts`, `/anchors`, `/status`                              | Thin Next.js page shells & layout (`app/layout.tsx`, `app/globals.css`)              | Safe for UI/a11y/read-only work (keep `/create`, `/unlock`, and signing confirmations intact) |
-| **Feature & UI components**           | `components/BalanceList.tsx`, `HistoryList.tsx`, `HistoryDetail.tsx`, `Header.tsx`, `NetworkBanner.tsx`, `components/ui/*`                                                 | Presentation, accessibility, blush design tokens                                     | Safe contribution zone (no direct Horizon/crypto calls)                                       |
+| Area                                  | Key paths                                                                                                                                                                                        | Responsibility                                                                       | Contribution policy                                                                           |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| **App routes**                        | `app/page.tsx`, `/create`, `/unlock`, `/send`, `/receive`, `/trustlines`, `/streams`, `/market`, `/swap`, `/contracts`, `/anchors`, `/status`                                                    | Thin Next.js page shells & layout (`app/layout.tsx`, `app/globals.css`)              | Safe for UI/a11y/read-only work (keep `/create`, `/unlock`, and signing confirmations intact) |
+| **Feature & UI components**           | `components/BalanceList.tsx`, `HistoryList.tsx`, `HistoryDetail.tsx`, `Header.tsx`, `NetworkBanner.tsx`, `components/ui/*`                                                                       | Presentation, accessibility, blush design tokens                                     | Safe contribution zone (no direct Horizon/crypto calls)                                       |
 | **Read-only Stellar & history logic** | `lib/stellar/history.ts`, `account.ts`, `reserves.ts`, `lifecycle.ts`, `orderbook.ts`, `paths.ts`, `streampay.ts`, `asset-search.ts`, `asset-metadata.ts`, `liquidity-pools.ts`, `lib/history/*` | Pure TypeScript Horizon/RPC reads, decoding, formatting, pagination                  | Safe contribution zone (unit tests required)                                                  |
-| **Tests & docs**                      | `tests/**`, `docs/**`, `README.md`, `CONTRIBUTING.md`                                                                                                                      | Vitest unit/component suites, ADRs, checklists, onboarding                           | Safe contribution zone (tests for maintainer-only modules are also welcome)                   |
-| **Keystore, session & signing**       | `lib/wallet/keystore.ts`, `session.ts`, `storage.ts`, `wallet.ts`                                                                                                          | Key generation, AES-256-GCM/PBKDF2 encryption, in-memory key, auto-lock, XDR signing | **Maintainer-only** (ADR 0001)                                                                |
-| **Transaction builders**              | `lib/stellar/payments.ts` (tx building/submit), `lib/stellar/trustlines.ts`                                                                                                | Unsigned XDR construction and Horizon submission                                     | **Maintainer-only** (unit tests welcome)                                                      |
-| **Dependencies, build, deploy & CSP** | `package.json`, `package-lock.json`, `next.config.mjs`, `netlify.toml`, `.github/workflows/**`                                                                             | Pinned dependency graph, Content-Security-Policy headers, CI/CD                      | **Maintainer-only** (propose dependency additions in an issue first)                          |
+| **Tests & docs**                      | `tests/**`, `docs/**`, `README.md`, `CONTRIBUTING.md`                                                                                                                                            | Vitest unit/component suites, ADRs, checklists, onboarding                           | Safe contribution zone (tests for maintainer-only modules are also welcome)                   |
+| **Keystore, session & signing**       | `lib/wallet/keystore.ts`, `session.ts`, `storage.ts`, `wallet.ts`                                                                                                                                | Key generation, AES-256-GCM/PBKDF2 encryption, in-memory key, auto-lock, XDR signing | **Maintainer-only** (ADR 0001)                                                                |
+| **Transaction builders**              | `lib/stellar/payments.ts` (tx building/submit), `lib/stellar/trustlines.ts`                                                                                                                      | Unsigned XDR construction and Horizon submission                                     | **Maintainer-only** (unit tests welcome)                                                      |
+| **Dependencies, build, deploy & CSP** | `package.json`, `package-lock.json`, `next.config.mjs`, `netlify.toml`, `.github/workflows/**`                                                                                                   | Pinned dependency graph, Content-Security-Policy headers, CI/CD                      | **Maintainer-only** (propose dependency additions in an issue first)                          |
 
 ## Module map and data flow
 
@@ -405,6 +412,30 @@ network-send behaviour is unchanged.
   `lib/` module) and approval executes only through a host-injected
   callback, so wiring the real signer and popup transport later is a
   maintainer seam, not a refactor of the consent rules.
+
+## Offline app shell (#77)
+
+`public/sw.js` is a hand-rolled, dependency-free service worker registered by
+`components/ServiceWorkerRegister.tsx` in production builds as
+`/sw.js?v=<build commit>`. It sits beside the app, not inside it: it imports
+nothing from `lib/`, never reads storage, and cannot see the keystore or
+session. Its only job is to serve allowlisted static shell assets
+(`/_next/static/`, `/icons/`, the manifest, `offline.html`, and app-route
+HTML on navigation, network-first) when the network is gone.
+
+```
+navigation ─► sw.js ─► network (fresh HTML, cached for this build only)
+                   └─► offline: cached route HTML ─► else /offline.html
+Horizon / POST / ?query ─► not intercepted (no respondWith, never cached)
+```
+
+Page side, `components/useBrowserOnline.ts` exposes `navigator.onLine` so
+`NetworkBanner` can show an offline alert even while locked, and `SendForm`
+and `TrustlineManager` block submission on the browser flag as well as the
+debounced Horizon probe. Balance and activity panels label in-memory data with
+when it was last loaded. The policy and its threat notes are in
+[security.md › Offline app shell](security.md#offline-app-shell-issue-77);
+`tests/offline-cache-policy.test.ts` evaluates the real worker file.
 
 ## Testing strategy
 
@@ -926,3 +957,85 @@ explicit "valuation is testnet-only" state rather than invented numbers.
   a reviewed source for mainnet without touching the valuation math or UI.
 - Display precision and the sum-of-rounded-rows rule are pinned by
   `tests/valuation.test.ts`.
+
+## Import-existing-account UI contract (#31)
+
+The import UI layer (`components/ImportAccountPanel.tsx`,
+`lib/accounts/import-account.ts`) never stores, logs, derives from, or
+transmits a secret. It classifies format locally (empty, pasted public
+key, muxed address, invalid format, invalid checksum, valid format —
+never echoing the input) and otherwise delegates to the maintainer-owned
+wallet layer through this interface:
+
+```ts
+interface ImportAccountService {
+  inspect(secret: string, opts?: { signal?: AbortSignal }): Promise<InspectResult>;
+  importAccount(secret: string, opts?: { signal?: AbortSignal }): Promise<ImportResult>;
+}
+```
+
+`InspectResult` reports the account state the maintainer layer found on
+the configured network — funded, unfunded, merged/closed, duplicate of
+an account already in Nyx, or wrong-network (a secret key carries no
+network, so this is decided by lookup, not by the key) — plus the public
+key only. Error taxonomy: `invalid_format`, `public_key_pasted`,
+`duplicate_account`, `wrong_network`, `unfunded_account`,
+`merged_or_closed`, `maintainer_layer_unavailable`, `auto_locked`,
+`unknown`. The shipped mock (`createMockImportAccountService`) is gated:
+by default every call fails `maintainer_layer_unavailable`, so the UI
+cannot complete an import without the maintainer layer and there is no
+client-side secret-storage shortcut. The sweep-to-a-fresh-account
+alternative is presented before the secret field. The field is masked,
+`autocomplete=off`, and cleared on navigation, unmount, and auto-lock.
+Post-import guidance covers backup verification, trustline discovery,
+and history expectations. Secret import, encryption, and signing remain
+maintainer-only (`lib/wallet/keystore.ts`, `lib/wallet/session.ts`
+untouched).
+
+## SEP-0007-style payment requests (#37)
+
+`lib/stellar/payment-request.ts` is a UI-free strict parser/generator for
+`web+stellar:pay` URIs. Supported subset: `destination`, `amount`,
+`asset_code` + `asset_issuer`, `memo` + `memo_type`
+(`MEMO_TEXT|MEMO_ID|MEMO_HASH|MEMO_RETURN`), `msg`, `origin_domain`, and
+`network_passphrase`. Deviations from SEP-0007, all fail-closed:
+unknown or duplicate parameters are rejected (not ignored); `tx`,
+`callback`, and `signature` are rejected outright (pay-only, no signing
+handoff, unverified origin claims are labelled as such); a
+`network_passphrase` naming anything but the testnet passphrase is
+rejected; amounts are positive, at most 7 decimal places, parsed to
+BigInt stroops with no floats or exponent notation; raw whitespace,
+control characters, fragments, and malformed percent-encoding are
+rejected; the generator percent-encodes deterministically (space is
+`%20`, never `+`) so copy-link and QR encode byte-identical URIs, and
+URIs too long for QR degrade to copy-link only. Opening a link never
+auto-submits or opens signing: the send page shows a consent review
+marking every prefilled field as externally supplied, with the full
+asset issuer expandable, and only populates the editable send form after
+explicit confirmation. Malformed links fail with a plain-language reason
+and an empty form.
+
+## Destination preflight and trustline risk signals (#38, #46)
+
+`lib/stellar/preflight.ts` performs read-only Horizon lookups before
+send review and classifies each check blocking / warning / ok /
+could-not-verify: destination existence, trustline presence and
+authorisation (frozen vs maintain-liabilities-only are distinct),
+trustline limit headroom in BigInt stroops, issuer flags
+(auth-required/revocable/clawback), own-account and issuer-as-destination
+cases, and memo-recommended heuristics. 404, 429, and 5xx map to
+different states; a Horizon outage is an explicit could-not-verify
+warning, never a silent pass. Results are fingerprinted to the exact
+inputs and guarded by a monotonic token, so editing any checked field
+invalidates the verdict immediately and a slow response for destination
+A cannot change destination B's verdict. No transaction building or
+signing is touched.
+
+`lib/stellar/trustline-risk.ts` derives plain-language risk signals
+(info / caution / high / unknown) from issuer flags (auth required,
+revocable, immutable, clawback), issuer existence, home-domain presence,
+and the user's trustline authorisation/clawback state. Severity is a
+pure tested function; missing or partial Horizon data maps to unknown,
+never to safe; native XLM renders no issuer signals; signals carry a
+freshness timestamp and refresh read-only. Copy explains consequences
+without legal or financial advice and never implies endorsement.
